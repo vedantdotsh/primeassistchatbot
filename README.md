@@ -33,11 +33,10 @@ python -m venv .venv
 .venv\Scripts\activate        # Windows; use `source .venv/bin/activate` on Linux or macOS
 pip install -r requirements.txt
 python db/seed.py             # create the sample database
-python train_rnn.py           # train the classifier and write model/chatbot_rnn.pth
 python server.py              # http://localhost:5000
 ```
 
-Training downloads the dataset from Hugging Face and runs the 5-fold cross-validation before the final fit.
+The trained weights are included in `model/chatbot_rnn.pth`, so the server runs without training. To retrain, run `python train_rnn.py`. It downloads the dataset from Hugging Face and runs the 5-fold cross-validation before the final fit.
 
 Try "where is my order", then answer with `ORD-1003`. A terminal version without the web interface is `python -m app.main`.
 
