@@ -124,8 +124,7 @@ def encode(texts: list[str], vocab: dict[str, int], max_len: int) -> np.ndarray:
 class IntentLSTM(nn.Module):
     """
     Embedding -> Bidirectional LSTM (stacked) -> Dropout -> Dense -> Softmax.
-    Architecture follows    L 7 pattern (Embedding + LSTM + Dense)
-    with improvements from    L 6 (Dropout regularisation).
+    Embedding + bidirectional LSTM + dense layer, with dropout regularisation.
     """
     def __init__(self, vocab_size: int, embed_dim: int, hidden_dim: int,
                  num_classes: int, num_layers: int = 2, dropout: float = 0.5):
@@ -149,11 +148,11 @@ class IntentLSTM(nn.Module):
         return self.fc(self.dropout(h))
 
 
-# ─── EARLY STOPPING (   L 6     10) ──────────────────────────────────────────
+# ─── EARLY STOPPING ──────────────────────────────────────────
 class EarlyStopping:
     """
     Stops training when val_loss does not improve for `patience` epochs.
-    Restores best model weights (   L 6: restore_best_weights=True).
+    Restores best model weights (restore_best_weights=True).
     """
     def __init__(self, patience: int = 5):
         self.patience = patience
@@ -279,23 +278,23 @@ def main():
     )
     print(f"    Loaded {len(ds)} samples")
 
-    # ── 2. Data analysis (   L 3: null checks,    L 5: distribution) ────────
+    # ── 2. Data analysis (null checks, class distribution) ────────
     print("\n[*] Data Analysis ...")
 
-    # Check for missing values (   L 3     4: isnull().sum())
+    # Check for missing values
     import pandas as pd
     df = pd.DataFrame(ds)
     missing = df.isnull().sum()
     print(f"    Missing values per column:\n{missing.to_string()}")
 
-    # Class distribution (   L 5     13: distribution of target classes)
+    # Class distribution
     intent_counts = df["intent"].value_counts()
     print(f"\n    Intent distribution ({len(intent_counts)} intents):")
     print(f"    Min samples: {intent_counts.min()} ({intent_counts.idxmin()})")
     print(f"    Max samples: {intent_counts.max()} ({intent_counts.idxmax()})")
     print(f"    Mean: {intent_counts.mean():.0f}, Std: {intent_counts.std():.0f}")
 
-    # ── 3. Text preprocessing (   L 7       ) ────────────────────────────────
+    # ── 3. Text preprocessing ────────────────────────────────
     print("\n[*] Preprocessing text ...")
     instructions = [preprocess_text(row["instruction"]) for row in ds]
     intents      = [row["intent"] for row in ds]
@@ -315,12 +314,12 @@ def main():
 
     labels = np.array([intent2idx[i] for i in intents], dtype=np.int64)
 
-    # ── 5. Build vocab & encode (   L 7    s 18-19) ──────────────────────────
+    # ── 5. Build vocab & encode ──────────────────────────
     vocab = build_vocab(instructions, VOCAB_SIZE)
     X     = encode(instructions, vocab, MAX_SEQ_LEN)
     print(f"    Vocab size: {len(vocab)}")
 
-    # ── 6. Train / test split — 80/20 (   L 4     20) ────────────────────────
+    # ── 6. Train / test split — 80/20 ────────────────────────
     n = len(X)
     perm = np.random.default_rng(42).permutation(n)
     split = int(n * (1 - TEST_SPLIT))
@@ -335,12 +334,12 @@ def main():
 
     print(f"    Train: {len(X_train)}, Test: {len(X_test)}")
 
-    # ── 6b. K-Fold Cross-Validation (   L 5) ──────────────────────────────────
-    from sklearn.model_se   Ltion import KFold
+    # ── 6b. K-Fold Cross-Validation ──────────────────────────────────
+    from sklearn.model_selection import KFold
 
     K_FOLDS = 5
     KFOLD_EPOCHS = 15  # fewer epochs per fold for speed
-    print(f"\n[*] {K_FOLDS}-Fold Cross-Validation (   L 5) ...")
+    print(f"\n[*] {K_FOLDS}-Fold Cross-Validation ...")
 
     kf = KFold(n_splits=K_FOLDS, shuffle=True, random_state=42)
     fold_accuracies = []
@@ -418,7 +417,7 @@ def main():
     criterion = nn.CrossEntropyLoss()     # = sparse_categorical_crossentropy ()
     optimiser = torch.optim.Adam(model.parameters(), lr=LEARNING_RATE)
 
-    # Learning rate scheduler (   L 6 improvement: reduce LR on plateau)
+    # Learning rate scheduler (reduce LR on plateau)
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
         optimiser, mode="min", factor=0.5, patience=3,
     )
@@ -436,16 +435,16 @@ def main():
     for epoch in range(1, EPOCHS + 1):
         epochs_run = epoch
         # --- Train ---
-        model.train()                    #    L 6     16: model.train()
+        model.train()
         total_loss, correct, total = 0.0, 0, 0
         for xb, yb in train_dl:
             xb, yb = xb.to(device), yb.to(device)
             logits = model(xb)
             loss = criterion(logits, yb)
 
-            optimiser.zero_grad()        #    L 6     16: optimizer.zero_grad()
-            loss.backward()              #    L 6     16: loss.backward()
-            optimiser.step()             #    L 6     16: optimizer.step()
+            optimiser.zero_grad()
+            loss.backward()
+            optimiser.step()
 
             total_loss += loss.item() * xb.size(0)
             correct += (logits.argmax(1) == yb).sum().item()
@@ -468,7 +467,7 @@ def main():
         val_loss = val_loss_sum / val_total
         val_acc  = val_correct / val_total
 
-        # Record history for plotting (   L 6     9)
+        # Record history for plotting
         history["train_loss"].append(train_loss)
         history["val_loss"].append(val_loss)
         history["train_acc"].append(train_acc)
@@ -482,13 +481,13 @@ def main():
         # LR scheduler step
         scheduler.step(val_loss)
 
-        # Early stopping check (   L 6     10)
+        # Early stopping check
         if early_stop.step(val_loss, model):
             print(f"\n  >> Early stopping triggered at epoch {epoch}")
             early_stop.restore(model)
             break
 
-    # ── 9. Plot training vs validation loss/accuracy (   L 6     9) ───────────
+    # ── 9. Plot training vs validation loss/accuracy ───────────
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 4))
 
     ax1.plot(history["train_loss"], label="Train Loss")
@@ -525,10 +524,10 @@ def main():
     target_names = [idx2intent[i] for i in range(num_classes)]
 
     cls_report = classification_report(all_labels, all_preds, target_names=target_names)
-    print("\n[*] Classification Report (   L 4):\n")
+    print("\n[*] Classification Report:\n")
     print(cls_report)
 
-    # Save confusion matrix (   L 5)
+    # Save confusion matrix
     cm = confusion_matrix(all_labels, all_preds)
     fig_cm, ax_cm = plt.subplots(figsize=(14, 12))
     im = ax_cm.imshow(cm, interpolation="nearest", cmap="Blues")

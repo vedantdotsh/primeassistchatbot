@@ -19,3 +19,6 @@ logs/
 
 .DS_Store
 Thumbs.db
+
+# Chat sessions written by the server
+chat_history/
