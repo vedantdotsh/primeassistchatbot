@@ -123,32 +123,19 @@ def _extract_email(text: str) -> Optional[str]:
 
 # ── Session state ─────────────────────────────────────────────────────────────
 
-class Session:
-    """Tracks per-user conversation state."""
-    def __init__(self):
-        self.waiting_for: Optional[str] = None   # "order_id" | "email"
-        self.pending_intent: Optional[str] = None
-        self.rnn_response: Optional[str] = None
-        self.confidence = 0.0
-
-
-# ── Main conversation handler ─────────────────────────────────────────────────
-
-_sessions: dict[str, Session] = {}
-
-
-def get_session(session_id: str) -> Session:
-    if session_id not in _sessions:
-        _sessions[session_id] = Session()
-    return _sessions[session_id]
+# Only an unanswered lookup needs state. Its intent determines the expected field.
+_pending: dict[str, tuple[str, float]] = {}
 
 
 def respond(session_id, user_msg, matcher, *, minimum_confidence=0.0):
     """Classify a new request or continue the intent that prompted a follow-up."""
-    session = get_session(session_id)
-    if session.waiting_for:
-        intent, response, confidence = session.pending_intent, session.rnn_response, session.confidence
-        return handle(session_id, user_msg, intent, response, confidence), intent, confidence
+    pending = _pending.get(session_id)
+    if pending:
+        intent, confidence = pending
+        if user_msg.strip().casefold() == "start over":
+            _pending.pop(session_id, None)
+            return "What can I help you with?", intent, confidence
+        return _lookup(session_id, user_msg, intent, retry=True), intent, confidence
 
     intent, rnn_response, confidence = matcher.predict(user_msg)
     if confidence < 0.75:
@@ -172,46 +159,19 @@ def respond(session_id, user_msg, matcher, *, minimum_confidence=0.0):
 
     if confidence < minimum_confidence:
         return "I'm not sure I understand. Could you rephrase your question?", intent, confidence
-    session.confidence = confidence
-    return handle(session_id, user_msg, intent, rnn_response, confidence), intent, confidence
+    if intent in NEEDS_ORDER_ID or intent in NEEDS_EMAIL:
+        _pending[session_id] = (intent, confidence)
+        return _lookup(session_id, user_msg, intent, retry=False), intent, confidence
+    return rnn_response, intent, confidence
 
 
-def handle(session_id: str, user_msg: str, intent: str,
-           rnn_response: str, confidence: float) -> str:
-    """
-    Given the RNN's prediction and the user message, decide what
-    to reply — possibly asking for more info or doing a DB lookup.
-    """
-    sess = get_session(session_id)
-
-    # ── If we're waiting for a follow-up answer ──────────────────────────────
-    if sess.waiting_for == "order_id":
-        oid = _extract_order_id(user_msg)
-        if not oid:
-            return ("I couldn't find an order number in your message. "
-                    "Could you please provide it in the format **ORD-XXXX**? "
-                    "(e.g. ORD-1003)")
-        return _handle_order_lookup(sess, oid)
-
-    if sess.waiting_for == "email":
-        email = _extract_email(user_msg)
-        if not email:
-            return ("I couldn't find an email address in your message. "
-                    "Could you please provide your registered email?")
-        return _handle_email_lookup(sess, email)
-
-    # ── Fresh intent from the RNN ────────────────────────────────────────────
-
-    # Check if user already included an order ID in their message
+def _lookup(session_id, text, intent, *, retry):
     if intent in NEEDS_ORDER_ID:
-        oid = _extract_order_id(user_msg)
-        if oid:
-            sess.pending_intent = intent
-            return _handle_order_lookup(sess, oid)
-        # Otherwise ask for it
-        sess.waiting_for = "order_id"
-        sess.pending_intent = intent
-        sess.rnn_response = rnn_response
+        order_id = _extract_order_id(text)
+        if order_id:
+            return _handle_order_lookup(session_id, intent, order_id)
+        if retry:
+            return "Please provide an order number like ORD-1003 or say 'start over'."
         prompts = {
             "track_order":            "I'd be happy to help you track your order! Could you please provide your **order number**? (e.g. ORD-1003)",
             "cancel_order":           "I can help you with the cancellation. Could you please provide your **order number**?",
@@ -221,37 +181,28 @@ def handle(session_id: str, user_msg: str, intent: str,
         }
         return prompts.get(intent, "Could you please provide your **order number**?")
 
-    if intent in NEEDS_EMAIL:
-        email = _extract_email(user_msg)
-        if email:
-            sess.pending_intent = intent
-            return _handle_email_lookup(sess, email)
-        sess.waiting_for = "email"
-        sess.pending_intent = intent
-        sess.rnn_response = rnn_response
-        prompts = {
-            "recover_password":       "I can help you recover your password! Could you please provide your **registered email address**?",
-            "change_shipping_address":"Sure! Could you please provide your **email address** so I can look up your account?",
-            "switch_account":         "I can help you switch accounts. Could you provide your **email address**?",
-            "delete_account":         "I can assist with account deletion. Could you please provide your **email address**?",
-            "edit_account":           "To edit your account, could you please provide your **email address**?",
-            "registration_problems":  "Let me look into that. Could you provide your **email address**?",
-        }
-        return prompts.get(intent, "Could you please provide your **email address**?")
-
-    # ── Intents that don't need DB lookups — return the RNN response ─────────
-    return rnn_response
+    email = _extract_email(text)
+    if email:
+        return _handle_email_lookup(session_id, intent, email)
+    if retry:
+        return "Please provide your registered email address or say 'start over'."
+    prompts = {
+        "recover_password":       "I can help you recover your password! Could you please provide your **registered email address**?",
+        "change_shipping_address":"Sure! Could you please provide your **email address** so I can look up your account?",
+        "switch_account":         "I can help you switch accounts. Could you provide your **email address**?",
+        "delete_account":         "I can assist with account deletion. Could you please provide your **email address**?",
+        "edit_account":           "To edit your account, could you please provide your **email address**?",
+        "registration_problems":  "Let me look into that. Could you provide your **email address**?",
+    }
+    return prompts.get(intent, "Could you please provide your **email address**?")
 
 
-def _handle_order_lookup(sess: Session, order_id: str) -> str:
-    intent = sess.pending_intent
-    sess.waiting_for = None
-    sess.pending_intent = None
-
+def _handle_order_lookup(session_id: str, intent: str, order_id: str) -> str:
     order = lookup_order(order_id)
     if not order:
         return (f"I couldn't find order **{order_id}** in our system. "
-                "Please double-check the order number and try again.")
+                "Please double-check the order number and try again, or say 'start over'.")
+    _pending.pop(session_id, None)
 
     if intent == "track_order":
         return f"Here are the details for your order:\n\n{_fmt_order(order)}"
@@ -262,8 +213,7 @@ def _handle_order_lookup(sess: Session, order_id: str) -> str:
                     "and cannot be cancelled.")
         return (f"Order **{order_id}** ({order['product']}) is currently "
                 f"**{order['status']}**.\n\n"
-                "To confirm cancellation, please contact our support team "
-                "or reply with **CONFIRM** to proceed.")
+                "Please contact our support team to request cancellation.")
 
     if intent in ("get_refund", "track_refund", "check_cancellation_fee"):
         refund = lookup_refund_by_order(order_id)
@@ -277,20 +227,15 @@ def _handle_order_lookup(sess: Session, order_id: str) -> str:
     return f"Here are the details:\n\n{_fmt_order(order)}"
 
 
-def _handle_email_lookup(sess: Session, email: str) -> str:
-    intent = sess.pending_intent
-    sess.waiting_for = None
-    sess.pending_intent = None
-
+def _handle_email_lookup(session_id: str, intent: str, email: str) -> str:
     account = lookup_account(email)
     if not account:
         return (f"I couldn't find an account with email **{email}**. "
-                "Please make sure you're using your registered email address.")
+                "Check the registered email address and try again, or say 'start over'.")
+    _pending.pop(session_id, None)
 
     if intent == "recover_password":
-        return (f"I found your account, **{account['name']}**! "
-                f"A password reset link has been sent to **{email}**. "
-                "Please check your inbox (and spam folder).")
+        return "Use the password reset option on the sign-in page. This chat cannot send a reset link."
 
     if intent == "change_shipping_address":
         return (f"Your current shipping address is:\n"
