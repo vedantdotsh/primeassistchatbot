@@ -7,7 +7,9 @@ No API calls required.
 
 from rich.console import Console
 from rich.panel import Panel
-from rich.text import Text
+from uuid import uuid4
+
+from app.conversation import respond
 
 from app.rnn_matcher import RNNMatcher
 
@@ -32,6 +34,7 @@ def main():
     matcher = RNNMatcher(model_dir="model")
     console.print("[green]✓[/green] Model loaded\n")
 
+    session_id = str(uuid4())
     while True:
         user_input = console.input("[bold cyan]You:[/bold cyan] ").strip()
         if not user_input:
@@ -40,19 +43,13 @@ def main():
             console.print("[bold]Bot:[/bold] Bye! 👋")
             break
 
-        intent, response, confidence = matcher.predict(user_input)
-
-        if confidence < CONFIDENCE_THRESHOLD:
-            console.print(
-                f"[bold]Bot:[/bold] I'm not sure I understand. "
-                f"Could you rephrase your question?\n"
-                f"[dim](best guess: {intent}  conf={confidence:.2f})[/dim]\n"
-            )
-        else:
-            console.print(
-                f"[bold]Bot:[/bold] {response}\n"
-                f"[dim](intent: {intent}  conf={confidence:.2f})[/dim]\n"
-            )
+        response, intent, confidence = respond(
+            session_id, user_input, matcher, minimum_confidence=CONFIDENCE_THRESHOLD
+        )
+        console.print(
+            f"[bold]Bot:[/bold] {response}\n"
+            f"[dim](intent: {intent}  conf={confidence:.2f})[/dim]\n"
+        )
 
 
 if __name__ == "__main__":

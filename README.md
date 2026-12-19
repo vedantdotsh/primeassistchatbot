@@ -12,11 +12,11 @@ The classifier was trained on the [Bitext customer support dataset](https://hugg
 |---|---:|
 | 5-fold cross-validation accuracy | 99.25% (standard deviation 0.13 points) |
 | Per-fold accuracy | 99.39%, 99.24%, 99.01%, 99.33%, 99.29% |
-| Held-out test accuracy (5,375 queries, 20% split) | 99% |
+| Validation accuracy (5,375 queries, 20% split) | 99% |
 
 The recorded numbers are in [model/config.json](model/config.json). The per-intent precision and recall, confusion matrix and training curves for each of the three training runs are in [model/runs](model/runs/).
 
-**How to read these numbers.** The dataset is synthetic and built from templates, so test queries closely resemble training queries. The accuracy shows the model learned this dataset. It does not show how it handles the way real customers write. The server's keyword fallback exists because the model was unsure about common phrasings such as "where is my order".
+**How to read these numbers.** The 20% validation split guided learning-rate adjustments and checkpoint selection. The vocabulary was built before splitting the data. The dataset is synthetic and built from templates, so test queries closely resemble training queries. The accuracy shows the model learned this dataset. It does not show how it handles the way real customers write. The server's keyword fallback exists because the model was unsure about common phrasings such as "where is my order".
 
 ## How it works
 
@@ -32,6 +32,7 @@ The recorded numbers are in [model/config.json](model/config.json). The per-inte
 python -m venv .venv
 .venv\Scripts\activate        # Windows; use `source .venv/bin/activate` on Linux or macOS
 pip install -r requirements.txt
+python -m nltk.downloader stopwords
 python db/seed.py             # create the sample database
 python server.py              # http://localhost:5000
 ```

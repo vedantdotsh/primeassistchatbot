@@ -129,6 +129,7 @@ class Session:
         self.waiting_for: Optional[str] = None   # "order_id" | "email"
         self.pending_intent: Optional[str] = None
         self.rnn_response: Optional[str] = None
+        self.confidence = 0.0
 
 
 # ── Main conversation handler ─────────────────────────────────────────────────
@@ -140,6 +141,39 @@ def get_session(session_id: str) -> Session:
     if session_id not in _sessions:
         _sessions[session_id] = Session()
     return _sessions[session_id]
+
+
+def respond(session_id, user_msg, matcher, *, minimum_confidence=0.0):
+    """Classify a new request or continue the intent that prompted a follow-up."""
+    session = get_session(session_id)
+    if session.waiting_for:
+        intent, response, confidence = session.pending_intent, session.rnn_response, session.confidence
+        return handle(session_id, user_msg, intent, response, confidence), intent, confidence
+
+    intent, rnn_response, confidence = matcher.predict(user_msg)
+    if confidence < 0.75:
+        msg_lower = user_msg.lower()
+        keyword_rules = [
+            (r"\b(where|track|status|eta)\b.*\b(order|package|shipment|delivery)\b", "track_order"),
+            (r"\b(order|package|shipment|delivery)\b.*\b(where|track|status|eta)\b", "track_order"),
+            (r"\b(where|status).*\brefund\b",  "track_refund"),
+            (r"\brefund\b.*\b(where|status)\b", "track_refund"),
+            (r"\b(cancel)\b.*\border\b",       "cancel_order"),
+            (r"\border\b.*\b(cancel)\b",       "cancel_order"),
+            (r"\b(recover|forgot|reset)\b.*\bpassword\b",   "recover_password"),
+            (r"\bpassword\b.*\b(recover|forgot|reset)\b",   "recover_password"),
+        ]
+        for pattern, corrected_intent in keyword_rules:
+            if re.search(pattern, msg_lower):
+                intent = corrected_intent
+                rnn_response = matcher.intent_responses.get(intent, rnn_response)
+                confidence = 0.85  # mark as keyword-assisted
+                break
+
+    if confidence < minimum_confidence:
+        return "I'm not sure I understand. Could you rephrase your question?", intent, confidence
+    session.confidence = confidence
+    return handle(session_id, user_msg, intent, rnn_response, confidence), intent, confidence
 
 
 def handle(session_id: str, user_msg: str, intent: str,
